@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Closed tabs and a half-typed address survive a terminal restart.** After an update, Reopen Closed Tab
+  still brings back the tabs you closed, and the address you were typing is still in the bar.
+
 ## [0.1.0] - 2026-11-23
 
 ### Added

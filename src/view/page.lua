@@ -8,6 +8,7 @@
 
 local kit = require("./lib/kit")
 local address = require("./lib/address")
+local kept = require("./lib/kept")
 local commands = require("./parts/commands")
 local tabs = require("./parts/tabs")
 local browse = require("./parts/browse")
@@ -17,6 +18,7 @@ local room = require("./parts/room")
 local find = require("./parts/find")
 local help = require("./parts/help")
 local confirm = require("./parts/confirm")
+local memory = require("./parts/memory")
 
 local b, u, S, act, lib = kit.b, kit.u, kit.S, kit.act, kit.lib
 
@@ -353,7 +355,7 @@ local function hand(reply, at)
 	return reply
 end
 
-local function handle_event(event)
+local function handle(event)
 	local kind = event.type
 	if kind == "browser" then
 		local tab = tabs.by_key(event.browser)
@@ -434,13 +436,6 @@ local function handle_event(event)
 	return kit.take(reply)
 end
 
-local function handle(event)
-	local reply = handle_event(event)
-	-- What the tabs came to is told to the program, which keeps them for a view that starts again.
-	tabs.sync()
-	return reply
-end
-
 -- --- Starting ----------------------------------------------------------------------------------------------------------
 
 -- How often the ports are asked for while they are shown (a blank tab, or an address being written).
@@ -484,7 +479,6 @@ local function on_take(take)
 		return nil
 	end
 	arrive(take.url)
-	tabs.sync()
 	return true
 end
 
@@ -499,35 +493,58 @@ local function on_take_unopened(take)
 	return true
 end
 
-kit.call("boot", {}, function(boot, err)
-	if err then
-		S.boot_error = err.message or err.code
-		kit.subscribe("pencere.take", {}, on_take_unopened)
+-- What the page left with its program, as every way into the page ends (`parts/memory.lua`).
+kit.at_end(memory.leave)
+
+-- Starts: what the program knows (`boot`) and what the page left for itself (`pencere.kept`) are asked at
+-- once, and the page is the boot screen until both have come, so that nothing a person does before the
+-- answers is written over by them or writes over them.
+local function start()
+	local told, left, answered = nil, nil, false
+	-- (Each answer asks: the one that comes second finds both here.)
+	local function begin()
+		if told == nil or not answered or S.boot ~= nil then
+			return nil
+		end
+		local boot = told
+		S.boot = boot
+		S.ports = boot.ports or {}
+		S.recent = boot.recent or {}
+		-- A view that starts again finds the tabs it left; the address of the command line is of the first
+		-- view alone (the program says it once).
+		if not memory.restore(left) then
+			local first = boot.start ~= nil and address.resolve(boot.start) or nil
+			tabs.open(first)
+		end
+		-- What was dropped on the page before this: tabs of their own, after the first ones (and behind the
+		-- tab, where an address was being written in it).
+		for _, url in S.early or {} do
+			arrive(url)
+		end
+		S.early = nil
+		pencere.time.after(PORTS_EVERY, poll)
+		-- Only now: an address that came before the boot waits at the program for this subscription, and the
+		-- first tab (the command line's) is already there to be followed by it.
+		kit.subscribe("pencere.take", {}, on_take)
 		return true
 	end
-	S.boot = boot
-	S.ports = boot.ports or {}
-	S.recent = boot.recent or {}
-	-- A view that starts again finds the tabs the program kept; the address of the command line is of the
-	-- first view alone (the program says it once).
-	if boot.tabs ~= nil and #boot.tabs.tabs > 0 then
-		tabs.restore(boot.tabs)
-	else
-		local start = boot.start ~= nil and address.resolve(boot.start) or nil
-		tabs.open(start)
-	end
-	-- What was dropped on the page before this: tabs of their own, after the first ones.
-	for _, url in S.early or {} do
-		tabs.open(url)
-	end
-	S.early = nil
-	tabs.sync()
-	pencere.time.after(PORTS_EVERY, poll)
-	-- Only now: an address that came before the boot waits at the program for this subscription, and the
-	-- first tab (the command line's) is already there to be followed by it.
-	kit.subscribe("pencere.take", {}, on_take)
-	return true
-end)
+
+	kit.call("boot", {}, function(boot, err)
+		if err then
+			S.boot_error = err.message or err.code
+			kit.subscribe("pencere.take", {}, on_take_unopened)
+			return true
+		end
+		told = boot
+		return begin() or true
+	end)
+	kept.read(function(was)
+		left, answered = was, true
+		return kit.take(begin() or true)
+	end)
+end
+
+start()
 
 return {
 	render = render,

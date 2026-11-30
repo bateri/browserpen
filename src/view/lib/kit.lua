@@ -70,6 +70,8 @@ local SIZE = {
 -- timer) hands it out with its own reply.
 
 local gathered = nil
+-- What is told as a way into the page is done, before its reply is made (`at_end`).
+local ending = nil
 
 -- Puts `reply` with what was gathered. The kit's `merge` keeps the asks of both replies' `browser`
 -- (each of every tab, in the order they were decided), so two asks of a browser go once each.
@@ -79,6 +81,9 @@ end
 
 -- The reply of a way into the page: `reply` with what was gathered.
 local function take(reply)
+	if ending ~= nil then
+		reply = b.merge(reply, ending())
+	end
 	local out = gathered
 	gathered = nil
 	return b.merge(out, reply)
@@ -148,6 +153,11 @@ return {
 	act = act,
 	gather = gather,
 	take = take,
+	-- `fn` is told as every way into the page is done (an event, an answer, a message of a topic), before
+	-- its reply is made, and may add to it: what the page leaves with its program.
+	at_end = function(fn)
+		ending = fn
+	end,
 	call = call,
 	subscribe = subscribe,
 	icon = icon,

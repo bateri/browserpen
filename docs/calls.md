@@ -8,9 +8,10 @@ program, and the host's browsers, for things).
 What the page shows of the web is not here: each tab is a browser of the terminal's
 (`pencere.browser`), which loads and draws the pages, and the page and the host talk about it in the
 kit's own words (`browser` events, `browser = { ... }` asks in a reply). The program never sees a web
-page, an address typed or a click; it knows the machine's ports, the addresses the profile has been
-to and the tabs the page has open (their addresses, titles and sizes), which it keeps in memory for a
-view that starts again.
+page, an address typed or a click; it knows the machine's ports and the addresses the profile has been
+to. What the page needs to be made again where its view starts again (its tabs and the words written
+in the address field) it leaves with the program's library, which holds it and does not read it (see
+"What the page leaves").
 
 **Errors.** A call that cannot be done answers with an error: `bad-params` (the params are not what
 the call takes: a member it does not know, a value out of range), `not-found` (no such call),
@@ -28,16 +29,7 @@ What the page needs before it draws, once. Params: none.
   "profile": "default",
   "start": "localhost:3000",
   "ports": [ { "port": 3000, "name": "node" }, { "port": 5173, "name": "vite" } ],
-  "recent": [ { "url": "http://localhost:3000/", "title": "Dashboard" } ],
-  "tabs": {
-    "tabs": [
-      { "key": "tab-1", "url": "http://localhost:3000/", "title": "Dashboard", "zoom": 1.25 },
-      { "key": "tab-3" },
-      { "key": "tab-2", "url": "http://localhost:5173/", "title": "Vite" }
-    ],
-    "active": "tab-2",
-    "serial": 3
-  }
+  "recent": [ { "url": "http://localhost:3000/", "title": "Dashboard" } ]
 }
 ```
 
@@ -46,13 +38,8 @@ given). `start` is the address the command line gave, as it was typed, and is mi
 none: the page makes an address of it as it does of what the person types. It is in the answer to the
 program's first `boot` only: the address of the command line is for the first view, and a view that
 starts again (the connection to a server came back, the terminal made the view anew) does not open it
-again. `ports` is `ports` below and `recent` is the profile's recent addresses, the latest first.
-
-`tabs` is what the page last said with `tabs` below, and is missing where it has said nothing (the first
-view, or one that was made again before its first tab was told): the page makes those tabs again, in
-that order, each going to its own address (a tab with no `url` is blank), the one named by `active` in
-front, and names the next tab by `serial`. The history behind a tab (Back and Forward) is its browser's
-and starts again.
+again: it has the tabs it left. `ports` is `ports` below and `recent` is the profile's recent addresses,
+the latest first.
 
 ### `ports`
 
@@ -94,29 +81,6 @@ there moves to the front; at most 200 are kept, on the machine the program runs 
 profile's own file). Params: `{ "url": "http://localhost:3000/", "title": "Dashboard" }` (`title` may be
 missing). Answers `{}`.
 
-### `tabs`
-
-The tabs the page has open, in the order of the strip: the page says all of them each time any of them
-changes (a tab opened, closed, moved or brought to the front, an address or a title reached, a zoom
-set), and the program keeps what it was last told in memory, not on a disk: when the program ends the
-tabs end with it, and a program that is run again begins with none. At most 200 tabs are kept (see Limits).
-Params:
-
-```json
-{
-  "tabs": [
-    { "key": "tab-1", "url": "http://localhost:3000/", "title": "Dashboard", "zoom": 1.25 },
-    { "key": "tab-3" }
-  ],
-  "active": "tab-1",
-  "serial": 3
-}
-```
-
-`key` names the tab (and its browser); `url`, `title` and `zoom` (only where the page is not shown at its
-own size) are missing for a tab that has had no address yet, and `title` where the page has none.
-`active` is the key of the tab in front and `serial` the number the next tab is named by. Answers `{}`.
-
 ### `quit`
 
 Ends browserpen: a page of the kit has no close of its own, its view is the program's to end. Params:
@@ -133,13 +97,25 @@ tab, hands it over instead of starting another browserpen. The page subscribes o
 (params: `{}`), and is pushed each address as it comes: `{ "url": "https://example.org/a" }`, `http` or
 `https`. The program's library holds the few that came before the page subscribed and gives them to it
 first. The page opens each as a tab of its own, in front, at once. The program does not read the
-address: it does not keep it either, and `tabs` says it with the others once the tab is open.
+address: it does not keep it either, and the page leaves it with the other tabs once the tab is open.
+
+## What the page leaves
+
+A view can start again while the program goes on, and the page begins from nothing then. The page leaves
+its state with the program's library (`pencere.keep`, which the library answers itself: it holds one value
+for as long as the program runs, and this program never reads it) and asks for it when it opens
+(`pencere.kept`) at the same time as `boot`, showing its first screen when both have come. The value is one
+object: `tabs` (each with its `key`, and `url`, `title` and `zoom` where it has had an address), `active`
+(the key of the tab in front), `serial` (the number the next tab is named by), `closed` (the addresses of
+the tabs closed lately, the latest last) and `address` (the words written in the address field and not
+gone to). Each member is checked as it is put back; the history behind a tab (Back and Forward) is its
+browser's and starts again.
 
 ## Limits
 
 An answer is a few hundred bytes at most (the ports are asked for by a page that lists a few dozen at
-most), so no call comes near the kit's limits, with one exception: the tabs, which `tabs` and the `tabs`
-of `boot` carry. A message is 1 MiB at the most in the kit; at most 200 tabs are kept, an address longer
-than 2048 bytes is left out (that tab comes back blank) and a title is cut to 200 characters, which is
-about 600 KB for the most there can be. The page does the same before it says them, and the program holds
-to it for what it is told.
+most), so no call comes near the kit's limits, with one exception: the value the page leaves, which the
+library holds as a message of 1 MiB at the most. The page binds it: at most 200 tabs are left, an address
+longer than 2048 bytes (a tab's, a closed tab's, or the words in the address field) is left out (that tab
+comes back blank) and a title is cut to 200 characters, which is about 600 KB for the most there can be.
+The page checks the same of what it is given back.

@@ -14,16 +14,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use pencere::{Take, ViewControl};
-use pencere_drive::headless::{Error, Focus, Headless, InProcess};
+use pencere_drive::headless::{Calls, Error, Focus, Headless, InProcess, Peer};
 use pencere_view::{
     BrowserAsk, BrowserError, BrowserFound, BrowserState, Carry, Id, Key, KeyConvention, MenuEntry,
     Mods, Point,
 };
+use serde_json::json;
 
 use crate::machine::{Listener, Machine};
 use crate::session::Session;
 use crate::state::history::History;
-use crate::state::tabs::{Tab, TabSet};
 
 /// A page as wide as the docs' pictures, and one as narrow as a pane of 80 columns.
 pub(crate) const WIDE: (f32, f32) = (1100.0, 720.0);
@@ -162,6 +162,18 @@ pub(crate) fn open_keyed(
     keyboard: Option<KeyConvention>,
 ) -> Result<Page, Error> {
     let program = InProcess::new(crate::options(session, &Arc::new(Mutex::new(None))));
+    open_on(program, size, fonts, browsers, keyboard)
+}
+
+/// The page on `program`, as [`open_keyed`]. A program the page ran on before gives it what that one
+/// left (`start_anew`).
+pub(crate) fn open_on(
+    program: InProcess,
+    size: (f32, f32),
+    fonts: Option<&pencere_drive::shot::Fonts>,
+    browsers: bool,
+    keyboard: Option<KeyConvention>,
+) -> Result<Page, Error> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |since| since.as_secs_f64());
@@ -199,7 +211,7 @@ pub(crate) fn open(size: (f32, f32)) -> (Arc<Stand>, Arc<Session>, Page) {
 }
 
 /// The words of the page, one string.
-pub(crate) fn said(page: &Page) -> String {
+pub(crate) fn said<P: Peer>(page: &Headless<P>) -> String {
     page.words().join("|")
 }
 
@@ -215,7 +227,7 @@ fn shown(page: &Page) -> String {
 }
 
 /// What the page has asked of its browsers, as `(tab, ask)`.
-pub(crate) fn asks(page: &Page) -> Vec<(String, BrowserAsk)> {
+pub(crate) fn asks<P: Peer>(page: &Headless<P>) -> Vec<(String, BrowserAsk)> {
     page.browser_asks()
         .iter()
         .map(|(id, ask)| (format!("{id:?}"), ask.clone()))
@@ -223,7 +235,7 @@ pub(crate) fn asks(page: &Page) -> Vec<(String, BrowserAsk)> {
 }
 
 /// The asks of one tab's browser, in order.
-pub(crate) fn asked_of(page: &Page, tab: &str) -> Vec<BrowserAsk> {
+pub(crate) fn asked_of<P: Peer>(page: &Headless<P>, tab: &str) -> Vec<BrowserAsk> {
     let id = Id::named(tab);
     page.browser_asks()
         .iter()
@@ -233,7 +245,7 @@ pub(crate) fn asked_of(page: &Page, tab: &str) -> Vec<BrowserAsk> {
 }
 
 /// The browser `tab` says it is ready, at `url`, with `title`.
-pub(crate) fn ready(page: &mut Page, tab: &str, url: &str, title: &str) {
+pub(crate) fn ready<P: Peer>(page: &mut Headless<P>, tab: &str, url: &str, title: &str) {
     page.browser_state(
         tab,
         BrowserState {
@@ -246,14 +258,18 @@ pub(crate) fn ready(page: &mut Page, tab: &str, url: &str, title: &str) {
 }
 
 /// The browser `tab` says what it is.
-pub(crate) fn tell(page: &mut Page, tab: &str, change: impl FnOnce(&mut BrowserState)) {
+pub(crate) fn tell<P: Peer>(
+    page: &mut Headless<P>,
+    tab: &str,
+    change: impl FnOnce(&mut BrowserState),
+) {
     let mut state = BrowserState::default();
     change(&mut state);
     page.browser_state(tab, state).expect("the browser is told");
 }
 
 /// Where the keyboard is, by the name of the thing that has it (the field's name, or the tab's).
-pub(crate) fn keyboard(page: &Page) -> String {
+pub(crate) fn keyboard<P: Peer>(page: &Headless<P>) -> String {
     match page.focus() {
         Focus::Page => "page".to_owned(),
         Focus::Field(id) | Focus::Browser(id) | Focus::Editor(id) => format!("{id:?}"),
@@ -261,7 +277,7 @@ pub(crate) fn keyboard(page: &Page) -> String {
 }
 
 /// The page asked its browser `tab` to go to `url`.
-fn went_to(page: &Page, tab: &str, url: &str) -> bool {
+fn went_to<P: Peer>(page: &Headless<P>, tab: &str, url: &str) -> bool {
     asked_of(page, tab)
         .iter()
         .any(|ask| matches!(ask, BrowserAsk::Go(got) if got.trim_end_matches('/') == url.trim_end_matches('/')))
@@ -275,6 +291,11 @@ pub(crate) fn write_address(page: &mut Page, words: &str) {
     page.advance(0.05).expect("the field is filled");
     page.type_text(words).expect("typed");
     page.press("enter").expect("sent");
+    // The keys went at one instant of the test clock, which a person's do not: the timer of the words
+    // written (`parts/memory.lua`) is not placed yet where the library's `focus` sets its own, for the
+    // browser that this reply makes, and both run at the wake after the next. The keyboard is in the
+    // browser a moment later.
+    page.advance(0.05).expect("the keyboard is in the browser");
 }
 
 #[test]
@@ -400,14 +421,51 @@ fn the_address_on_the_command_line_opens_in_the_first_tab() {
     );
 }
 
-#[test]
-#[ignore = "opens the kit's interpreter: make test-page"]
-fn the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program() {
+// --- The view starts again ---------------------------------------------------------------------
+//
+// What the page leaves with its program (`pencere.keep`) is held by the program's library, and the view
+// that starts again asks for it (`pencere.kept`). These tests end the view as a terminal does and open the
+// page again on the same program (`start_anew`), which is not a new program: a new `InProcess` holds nothing.
+
+/// The view is over, and says why.
+fn over(result: Result<(), Error>, why: &str) {
+    assert!(
+        matches!(&result, Err(Error::Closed(said)) if said.contains(why)),
+        "{result:?}"
+    );
+}
+
+/// The terminal starts the view again while the program runs on, and the page is made anew on that
+/// program. What is written in the address field is left when it has stood still: the page's clock runs
+/// past that first.
+fn start_anew(mut page: Page) -> Page {
+    page.advance(0.6).expect("what was written stood still");
+    assert!(page.peer_mut().restart(), "the view was shown");
+    over(
+        page.wait_for(WITHIN, |_| false),
+        "the terminal started the view again",
+    );
+    open_on(page.into_peer(), WIDE, None, true, None).expect("the page again")
+}
+
+/// The same where the page failed and the program shows it again: the page is told so.
+fn start_anew_after_failure(mut page: Page) -> Page {
+    page.advance(0.6).expect("what was written stood still");
+    assert!(
+        page.peer_mut().restart_after_failure(),
+        "the view was shown"
+    );
+    over(page.wait_for(WITHIN, |_| false), "the page failed");
+    open_on(page.into_peer(), WIDE, None, true, None).expect("the page again")
+}
+
+/// A page with the tabs of `the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program`: the
+/// first at the address of the command line and shown at 150%, the second at another, and a blank one put
+/// between them, the second in front.
+fn three_tabs() -> Page {
     let stand = Stand::with(&[(3000, "next-server"), (5173, "vite")]);
     let session = session_over(stand, History::memory(), Some("3000"));
     let mut page = open_with(&session, WIDE, None, true).expect("opens");
-    // Three tabs: the first at the command line's address and shown at 150%, the second at another,
-    // and a blank one put between them, the second in front.
     ready(&mut page, "tab-1", "", "");
     tell(&mut page, "tab-1", |state| {
         state.url = "http://localhost:3000/".to_owned();
@@ -424,35 +482,19 @@ fn the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program() {
     page.press("ctrl+t").expect("a new tab");
     page.press("ctrl+shift+page_up").expect("left");
     page.press("ctrl+page_down").expect("next");
-    let tab = |key: &str, url: Option<&str>, title: &str, zoom: Option<f64>| Tab {
-        key: key.to_owned(),
-        url: url.map(str::to_owned),
-        title: title.to_owned(),
-        zoom,
-    };
-    let kept = TabSet {
-        tabs: vec![
-            tab("tab-1", Some("http://localhost:3000/"), "App", Some(1.5)),
-            tab("tab-3", None, "", None),
-            tab("tab-2", Some("http://localhost:5173/"), "Vite", None),
-        ],
-        active: Some("tab-2".to_owned()),
-        serial: 3,
-    };
-    page.wait_for(WITHIN, |_| session.tabs.kept().as_ref() == Some(&kept))
-        .unwrap_or_else(|_| panic!("the program kept {:?}", session.tabs.kept()));
-    drop(page);
+    page
+}
 
-    // The view starts again from nothing, over the program that goes on.
-    let mut page = open_with(&session, WIDE, None, true).expect("opens again");
-    let strip = ["tab-1", "tab-3", "tab-2"].map(|key| x_of(&page, key));
+/// The three tabs as the page shows them again, and what it asks of their browsers.
+fn the_three_tabs_again(page: &mut Page) {
+    let strip = ["tab-1", "tab-3", "tab-2"].map(|key| x_of(page, key));
     assert!(strip[0] < strip[1] && strip[1] < strip[2], "{strip:?}");
     assert!(
         page.says("App") && page.says("Vite") && page.says("New Tab"),
         "{}",
-        said(&page)
+        said(page)
     );
-    assert_eq!(keyboard(&page), format!("{:?}", Id::named("tab-2")));
+    assert_eq!(keyboard(page), format!("{:?}", Id::named("tab-2")));
     let made: BTreeSet<_> = page
         .browsers()
         .iter()
@@ -464,10 +506,10 @@ fn the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program() {
     assert_eq!(made, wanted, "a blank tab has no browser");
     // Each goes to its address when its browser is ready, the first at the size it had; the command
     // line's address is not sent again.
-    ready(&mut page, "tab-1", "", "");
-    ready(&mut page, "tab-2", "", "");
+    ready(page, "tab-1", "", "");
+    ready(page, "tab-2", "", "");
     assert_eq!(
-        asked_of(&page, "tab-1")
+        asked_of(page, "tab-1")
             .into_iter()
             .filter(|ask| matches!(ask, BrowserAsk::Go(_) | BrowserAsk::Zoom(_)))
             .collect::<Vec<_>>(),
@@ -477,19 +519,28 @@ fn the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program() {
         ]
     );
     assert!(
-        went_to(&page, "tab-2", "http://localhost:5173/"),
+        went_to(page, "tab-2", "http://localhost:5173/"),
         "{:?}",
-        asks(&page)
+        asks(page)
     );
     assert!(
-        !asks(&page).iter().any(|(tab, _)| tab.contains("tab-4")),
+        !asks(page).iter().any(|(tab, _)| tab.contains("tab-4")),
         "{:?}",
-        asks(&page)
+        asks(page)
     );
-    // The browsers are ready and have not said where they are: the program has what it had, the titles
-    // and the size of the first among them. Where a load fails they stay as they were.
-    page.advance(0.5).expect("settled");
-    assert_eq!(session.tabs.kept().as_ref(), Some(&kept));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program() {
+    // The view starts again from nothing, over the program that goes on.
+    let mut page = start_anew(three_tabs());
+    the_three_tabs_again(&mut page);
+    // The browsers are ready and have not said where they are: what the page left is what it has, the
+    // titles and the size of the first among them included.
+    let mut page = start_anew(page);
+    the_three_tabs_again(&mut page);
+    // Where a load fails they stay as they were.
     tell(&mut page, "tab-1", |state| {
         state.url = "http://localhost:3000/".to_owned();
         state.error = Some(BrowserError {
@@ -499,9 +550,9 @@ fn the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program() {
             certificate: None,
         });
     });
-    page.advance(0.5).expect("settled");
-    assert_eq!(session.tabs.kept().as_ref(), Some(&kept));
-    // The browsers load them and say where they are, at what size: the program has what it had.
+    let mut page = start_anew(page);
+    the_three_tabs_again(&mut page);
+    // The browsers load them and say where they are, at what size: the tabs are as they were.
     tell(&mut page, "tab-1", |state| {
         state.url = "http://localhost:3000/".to_owned();
         state.title = "App".to_owned();
@@ -511,36 +562,409 @@ fn the_tabs_are_the_same_when_the_view_starts_again_over_the_same_program() {
         state.url = "http://localhost:5173/".to_owned();
         state.title = "Vite".to_owned();
     });
-    page.advance(0.5).expect("settled");
-    assert_eq!(session.tabs.kept().as_ref(), Some(&kept));
+    let mut page = start_anew(page);
+    the_three_tabs_again(&mut page);
 }
 
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
-fn a_long_title_is_cut_and_an_address_too_long_is_left_out_before_the_program_is_told() {
-    let (_stand, session, mut page) = at_a_page();
+fn the_address_of_the_command_line_is_opened_by_the_first_view_and_not_by_one_that_starts_again() {
+    let stand = Stand::with(&[(3000, "next-server")]);
+    let session = session_over(stand, History::memory(), Some("3000"));
+    let mut page = open_with(&session, WIDE, None, true).expect("opens");
+    ready(&mut page, "tab-1", "", "");
+    assert!(
+        went_to(&page, "tab-1", "http://localhost:3000"),
+        "{:?}",
+        asks(&page)
+    );
+    // The person closes it: a blank tab is left, which is what the program has no address for.
+    page.press("ctrl+w").expect("close");
+    assert!(page.says("New Tab"), "{}", said(&page));
+    let page = start_anew(page);
+    assert!(page.says("New Tab"), "{}", said(&page));
+    assert!(
+        page.browsers().is_empty() && asks(&page).is_empty(),
+        "the address of the command line was opened again: {:?}",
+        asks(&page)
+    );
+    // The tab is the blank one the first view left, not a first tab of a page that began again.
+    assert!(page.bounds("tabs/tab/tab-2").is_some());
+    assert!(page.bounds("tabs/tab/tab-1").is_none());
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_tabs_closed_lately_can_be_opened_again_after_the_view_starts_again() {
+    let (_stand, _session, mut page) = at_a_page();
+    for (tab, port) in [("tab-2", "5173"), ("tab-3", "3001")] {
+        page.press("ctrl+t").expect("a new tab");
+        write_address(&mut page, port);
+        ready(&mut page, tab, "", "");
+        tell(&mut page, tab, |state| {
+            state.url = format!("http://localhost:{port}/");
+            state.title = port.to_owned();
+        });
+    }
+    // The third is closed, then the second.
+    page.press("ctrl+w").expect("close");
+    page.press("ctrl+w").expect("close");
+    assert!(!page.says("5173") && !page.says("3001"), "{}", said(&page));
+    let mut page = start_anew(page);
+    assert!(page.says("App"), "{}", said(&page));
+    // The latest closed comes back first, as a tab of its own that goes to the address it had.
+    page.press("cmd+shift+t").expect("reopen");
+    ready(&mut page, "tab-4", "", "");
+    assert!(
+        went_to(&page, "tab-4", "http://localhost:5173/"),
+        "{:?}",
+        asks(&page)
+    );
+    page.press("cmd+shift+t").expect("reopen");
+    ready(&mut page, "tab-5", "", "");
+    assert!(
+        went_to(&page, "tab-5", "http://localhost:3001/"),
+        "{:?}",
+        asks(&page)
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_words_written_in_the_address_field_are_where_they_were_when_the_view_starts_again() {
+    let (_stand, _session, mut page) = at_a_page();
+    page.press("cmd+l").expect("the address");
+    page.advance(0.05).expect("the field is filled");
+    page.fill("address/field", "exam").expect("typed");
+    page.advance(0.2).expect("settled");
+    let mut page = start_anew(page);
+    assert_eq!(page.field("address/field"), Some("exam"));
+    assert!(
+        matches!(page.focus(), Focus::Field(_)),
+        "{}",
+        keyboard(&page)
+    );
+    // The next key goes after them, not over them.
+    page.type_text("ple.org").expect("typed");
+    assert_eq!(page.field("address/field"), Some("example.org"));
+    // Words that were gone to are not there again: the keyboard is in the tab, and the field has its address.
+    page.press("enter").expect("sent");
+    let page = start_anew(page);
+    assert_eq!(keyboard(&page), format!("{:?}", Id::named("tab-1")));
+    assert_ne!(page.field("address/field"), Some("exam"));
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn after_the_page_failed_the_tabs_the_tab_in_front_the_closed_ones_and_the_words_are_put_back() {
+    let (_stand, _session, mut page) = at_a_page();
+    for (tab, port) in [("tab-2", "5173"), ("tab-3", "3001")] {
+        page.press("ctrl+t").expect("a new tab");
+        write_address(&mut page, port);
+        ready(&mut page, tab, "", "");
+        tell(&mut page, tab, |state| {
+            state.url = format!("http://localhost:{port}/");
+            state.title = port.to_owned();
+        });
+    }
+    // The second is closed, the third is in front, and an address is being written.
+    page.press("ctrl+1").expect("tab one");
+    page.press("ctrl+page_down").expect("next");
+    page.press("ctrl+w").expect("close");
+    page.press("cmd+l").expect("the address");
+    page.advance(0.05).expect("the field is filled");
+    page.fill("address/field", "exam").expect("typed");
+    page.advance(0.2).expect("settled");
+    let mut page = start_anew_after_failure(page);
+    let strip = ["tab-1", "tab-3"].map(|key| x_of(&page, key));
+    assert!(strip[0] < strip[1], "{strip:?}");
+    assert!(
+        page.says("App") && page.says("3001") && !page.says("5173"),
+        "{}",
+        said(&page)
+    );
+    assert_eq!(page.field("address/field"), Some("exam"));
+    assert!(
+        matches!(page.focus(), Focus::Field(_)),
+        "{}",
+        keyboard(&page)
+    );
+    // The one in front is the third, and the closed one comes back.
+    page.press("escape").expect("leave the address");
+    assert_eq!(keyboard(&page), format!("{:?}", Id::named("tab-3")));
+    page.press("cmd+shift+t").expect("reopen");
+    ready(&mut page, "tab-4", "", "");
+    assert!(
+        went_to(&page, "tab-4", "http://localhost:5173/"),
+        "{:?}",
+        asks(&page)
+    );
+}
+
+// --- What the page puts back is checked, and what it leaves is bound ---------------------------------
+
+/// A program that answers what the page asks at its start, and holds what the page leaves (`Calls`: the
+/// library's pair is its own). With `left`, a page before this one left that, and the terminal started
+/// its view again.
+fn program_over(left: Option<serde_json::Value>) -> Calls {
+    let mut calls = Calls::new()
+        .on("boot", |_| {
+            Ok(json!({ "version": "0.1.0", "profile": "test", "ports": [], "recent": [] }))
+        })
+        .on("ports", |_| Ok(json!({ "ports": [] })))
+        .on("probe", |_| Ok(json!({ "listening": false })))
+        .on("visit", |_| Ok(json!({})));
+    if let Some(value) = left {
+        calls.opened();
+        calls.heard(r#"{"call":{"id":1,"method":"pencere.kept"}}"#);
+        calls.heard(
+            &json!({ "call": { "id": 2, "method": "pencere.keep", "params": { "value": value } } })
+                .to_string(),
+        );
+        calls.said();
+        calls.restart();
+    }
+    calls
+}
+
+/// The page on `program`, until it shows a tab.
+fn open_over<P: Peer>(program: P) -> Headless<P> {
+    let mut page = Headless::app(env!("CARGO_MANIFEST_DIR"))
+        .size(WIDE.0, WIDE.1)
+        .browsers(true)
+        .limits(limits(None))
+        .peer(program)
+        .open()
+        .expect("the page opens");
+    page.wait_for(WITHIN, |page| {
+        !page.browsers().is_empty() || page.says("New Tab")
+    })
+    .unwrap_or_else(|why| panic!("a tab: {why:?}: {}", said(&page)));
+    page.advance(0.3).expect("settled");
+    page
+}
+
+/// What a page left that is none of what the page leaves: too many tabs and too much in each, names that
+/// are not a tab's or are one twice, entries that are no tab, an address too long to be one, a size the page
+/// cannot ask for and what is not text.
+fn too_much_left() -> serde_json::Value {
+    let mut tabs = vec![
+        json!({ "key": "tab-1", "url": "http://a.test/", "title": "é".repeat(500), "zoom": 9 }),
+        json!({ "key": "tab-2", "url": format!("http://a.test/?q={}", "a".repeat(3000)), "title": "Long" }),
+        json!({ "key": "tab-1", "url": "http://twice.test/" }),
+        json!({ "key": "evil", "url": "http://evil.test/" }),
+        json!({ "key": "tab-0000000000000000", "url": "http://long.test/" }),
+        json!({ "key": 7, "url": "http://number.test/" }),
+        json!("tab-9"),
+    ];
+    tabs.extend((3..=300).map(|number| {
+        json!({ "key": format!("tab-{number}"), "url": format!("http://h.test/{number}") })
+    }));
+    let mut closed = vec![json!("ftp://not.a.page/"), json!(5)];
+    closed.extend((1..=25).map(|number| json!(format!("https://c.test/{number}"))));
+    json!({
+        "tabs": tabs,
+        "active": "tab-300",
+        "serial": 300,
+        "closed": closed,
+        "address": "x".repeat(3000),
+    })
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn what_the_page_is_given_back_is_checked_and_what_it_leaves_again_is_bound() {
+    let mut page = open_over(program_over(Some(too_much_left())));
+    // The first two hundred tabs are there, the second of them blank for its address is too long, and
+    // the one in front is the first, for the one named is not there.
+    assert_eq!(page.browsers().len(), 199);
+    assert!(page.bounds("tabs/tab/tab-200").is_some());
+    assert!(page.bounds("tabs/tab/tab-201").is_none());
+    assert!(page.bounds("tabs/tab/evil").is_none());
+    assert_eq!(keyboard(&page), format!("{:?}", Id::named("tab-1")));
+    // The size that cannot be asked for is not asked for; the address that is too long is no address.
+    ready(&mut page, "tab-1", "", "");
+    assert_eq!(
+        asked_of(&page, "tab-1")
+            .into_iter()
+            .filter(|ask| matches!(ask, BrowserAsk::Go(_) | BrowserAsk::Zoom(_)))
+            .collect::<Vec<_>>(),
+        [BrowserAsk::Go("http://a.test/".to_owned())]
+    );
+    assert_eq!(page.field("address/field"), Some("http://a.test/"));
+    // What the page leaves from here is what it was given, bound: the page leaves it again as soon as it
+    // differs from what it was left.
+    let left = page.peer().kept().clone();
+    let tabs = left["tabs"].as_array().expect("tabs");
+    assert_eq!(tabs.len(), 200, "{left}");
+    assert_eq!(
+        tabs[0]["title"].as_str().map(|title| title.chars().count()),
+        Some(200)
+    );
+    assert!(
+        tabs[0].get("zoom").is_none() && tabs[1].get("url").is_none(),
+        "{left}"
+    );
+    assert_eq!(tabs[199]["key"], "tab-200");
+    assert_eq!(left["active"], "tab-1");
+    assert_eq!(left["serial"], 300);
+    assert!(left.get("address").is_none(), "{left}");
+    let closed = left["closed"].as_array().expect("closed");
+    assert_eq!(closed.len(), 20, "{left}");
+    assert_eq!(closed[0], "https://c.test/6");
+    assert_eq!(closed[19], "https://c.test/25");
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_tab_past_the_most_a_long_title_and_an_address_too_long_are_bound_before_the_program_is_told() {
+    let seen = json!({ "tabs": [{ "key": "tab-1", "url": "http://a.test/" }], "active": "tab-1", "serial": 1 });
+    let mut page = open_over(program_over(Some(seen)));
+    ready(&mut page, "tab-1", "", "");
+    // A title is cut to two hundred characters.
     tell(&mut page, "tab-1", |state| {
-        state.url = "http://localhost:3000/".to_owned();
+        state.url = "http://a.test/".to_owned();
         state.title = "é".repeat(500);
     });
-    page.wait_for(WITHIN, |_| {
-        session
-            .tabs
-            .kept()
-            .is_some_and(|set| set.tabs[0].title.chars().count() == 200)
-    })
-    .unwrap_or_else(|_| panic!("the title was cut: {:?}", session.tabs.kept()));
+    page.advance(0.1).expect("settled");
+    let title = page.peer().kept()["tabs"][0]["title"]
+        .as_str()
+        .map(|title| title.chars().count());
+    assert_eq!(title, Some(200), "{}", page.peer().kept());
+    // An address too long to be kept is none: the tab comes back blank.
     tell(&mut page, "tab-1", |state| {
-        state.url = format!("http://localhost:3000/?q={}", "a".repeat(3000));
+        state.url = format!("http://a.test/?q={}", "a".repeat(3000));
         state.title = "App".to_owned();
     });
-    page.wait_for(WITHIN, |_| {
-        session
-            .tabs
-            .kept()
-            .is_some_and(|set| set.tabs[0].url.is_none())
-    })
-    .unwrap_or_else(|_| panic!("the address was left out: {:?}", session.tabs.kept()));
+    page.advance(0.1).expect("settled");
+    assert!(
+        page.peer().kept()["tabs"][0].get("url").is_none(),
+        "{}",
+        page.peer().kept()
+    );
+    // More tabs than are left are not left, the last ones first.
+    for _ in 0..205 {
+        page.press("ctrl+t").expect("a new tab");
+    }
+    let left = page.peer().kept().clone();
+    assert_eq!(left["tabs"].as_array().map(Vec::len), Some(200));
+    assert_eq!(left["tabs"][0]["key"], "tab-1");
+    assert_eq!(left["serial"], 206);
+    // Words written that are too long to be left are not left; those that are not are, once they stand still.
+    page.press("cmd+l").expect("the address");
+    page.advance(0.05).expect("the field is filled");
+    page.fill("address/field", &"a".repeat(3000))
+        .expect("typed");
+    page.advance(0.7).expect("settled");
+    assert!(
+        page.peer().kept().get("address").is_none(),
+        "{}",
+        page.peer().kept()
+    );
+    page.fill("address/field", "exam").expect("typed");
+    page.advance(0.7).expect("settled");
+    assert_eq!(
+        page.peer().kept()["address"],
+        "exam",
+        "{}",
+        page.peer().kept()
+    );
+}
+
+/// A stand-in program that holds the page's `pencere.kept` until the test lets it go, and is a `Calls` in
+/// all else.
+struct Holding {
+    calls: Calls,
+    held: Vec<String>,
+    holding: bool,
+}
+
+impl Peer for Holding {
+    fn opened(&mut self) {
+        self.calls.opened();
+    }
+    fn heard(&mut self, message: &str) {
+        if self.holding && message.contains("\"pencere.kept\"") {
+            self.held.push(message.to_owned());
+        } else {
+            self.calls.heard(message);
+        }
+    }
+    fn said(&mut self) -> Vec<String> {
+        self.calls.said()
+    }
+}
+
+impl Holding {
+    /// The program answers what it held.
+    fn let_go(&mut self) {
+        self.holding = false;
+        for message in std::mem::take(&mut self.held) {
+            self.calls.heard(&message);
+        }
+    }
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_page_is_no_screen_until_boot_and_what_it_left_have_both_answered() {
+    let seen = json!({
+        "tabs": [
+            { "key": "tab-1", "url": "http://localhost:3000/", "title": "App" },
+            { "key": "tab-2" },
+        ],
+        "active": "tab-2",
+        "serial": 2,
+        "address": "exam",
+    });
+    let mut page = Headless::app(env!("CARGO_MANIFEST_DIR"))
+        .size(WIDE.0, WIDE.1)
+        .browsers(true)
+        .limits(limits(None))
+        .peer(Holding {
+            calls: program_over(Some(seen)),
+            held: Vec::new(),
+            holding: true,
+        })
+        .open()
+        .expect("the page opens");
+    // `boot` is answered, and what the page left is not: no tab is shown, and the person has nothing to
+    // change that the answer would then take back.
+    page.advance(0.5).expect("a moment");
+    assert_eq!(page.peer_mut().held.len(), 1, "it asked for what it left");
+    assert!(
+        !page.says("New Tab") && page.browsers().is_empty(),
+        "{}",
+        said(&page)
+    );
+    page.peer_mut().let_go();
+    page.wait_for(WITHIN, |page| page.says("App"))
+        .unwrap_or_else(|why| panic!("the tabs: {why:?}: {}", said(&page)));
+    assert_eq!(page.field("address/field"), Some("exam"));
+    assert!(
+        matches!(page.focus(), Focus::Field(_)),
+        "{}",
+        keyboard(&page)
+    );
+    // An address the terminal hands the program goes behind the tab in which an address is being written.
+    assert_eq!(
+        page.peer_mut().calls.push(
+            "pencere.take",
+            &json!({ "url": "https://example.org/early" })
+        ),
+        1
+    );
+    page.wait_for(WITHIN, |page| page.says("Opened behind this tab"))
+        .unwrap_or_else(|why| panic!("the tab: {why:?}: {}", said(&page)));
+    let strip = ["tab-1", "tab-2", "tab-3"].map(|key| x_of(&page, key));
+    assert!(strip[0] < strip[1] && strip[1] < strip[2], "{strip:?}");
+    assert_eq!(page.field("address/field"), Some("exam"));
+    ready(&mut page, "tab-3", "", "");
+    assert!(
+        went_to(&page, "tab-3", "https://example.org/early"),
+        "{:?}",
+        asks(&page)
+    );
 }
 
 #[test]
@@ -1624,7 +2048,7 @@ fn from_the_palette(page: &mut Page, words: &str) {
     page.advance(0.2).expect("settled");
 }
 
-fn x_of(page: &Page, tab: &str) -> f32 {
+fn x_of<P: Peer>(page: &Headless<P>, tab: &str) -> f32 {
     page.bounds(&format!("tabs/tab/{tab}")).expect("a tab").x
 }
 

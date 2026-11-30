@@ -201,7 +201,7 @@ function browse.told(tab, state)
 		local url = tab.wanted
 		tab.wanted = nil
 		ask(tab, { go = url })
-		-- A tab made again from what the program kept goes back to the size it was shown at.
+		-- A tab made again from what the page left goes back to the size it was shown at.
 		if tab.zoom ~= nil then
 			ask(tab, { zoom = tab.zoom })
 		end
@@ -223,7 +223,7 @@ function browse.told(tab, state)
 	if not state.loading and state.error == nil and address.is_page(state.url) and (before == nil or before.url ~= state.url or before.title ~= state.title or before.loading) then
 		visited(tab, state)
 	end
-	-- A tab made again from what the program kept has its old title and size until the page is loaded: where
+	-- A tab made again from what the page left has its old title and size until the page is loaded: where
 	-- the browser says them, they are its own (and where the load failed they stay, as the tab's).
 	if tab.reported and not state.loading and state.error == nil then
 		tab.title, tab.zoom = nil, nil

@@ -12,7 +12,7 @@ local b, u, S, act = kit.b, kit.u, kit.S, kit.act
 local tabs = {}
 
 -- The tabs closed lately that `Reopen Closed Tab` brings back.
-local MOST_CLOSED = 20
+tabs.MOST_CLOSED = 20
 
 function tabs.by_key(key)
 	for index, tab in S.tabs do
@@ -47,7 +47,7 @@ function tabs.status_of(tab)
 	return tab.state and tab.state.status or "starting"
 end
 
--- A tab made again from what the program kept (`tabs.restore`) has the title it had until its browser has
+-- A tab made again from what the page left (`tabs.restore`) has the title it had until its browser has
 -- loaded the page (`browse.told`) and says one of its own.
 function tabs.title_of(tab)
 	local url = tabs.url_of(tab)
@@ -75,84 +75,38 @@ function tabs.make(url, after)
 	return tab
 end
 
--- --- What the program keeps ---------------------------------------------------------------------------------
+-- --- What the page leaves with its program -------------------------------------------------------------
 
--- The program keeps the tabs for as long as it runs, so that a view that starts again (this page is made
--- from nothing then) finds them: for each tab its name, address, title and zoom, in the order of the strip,
--- and the one in front. The page says them all each time any of them changes (`tabs.sync`).
---
--- A call is a message of 1 MiB at the most: an address longer than `URL_BYTES` is left out (that tab comes
--- back blank) and a title is cut to `TITLE_CHARS` characters. What a tab made again had (`tab.title`,
--- `tab.zoom`) stands in for what its browser has not said yet, until the page has loaded.
-local URL_BYTES = 2048
-local TITLE_CHARS = 200
-
-local function cut(title)
-	local length = utf8.len(title)
-	if length == nil then
-		return ""
-	elseif length > TITLE_CHARS then
-		return string.sub(title, 1, utf8.offset(title, TITLE_CHARS + 1) - 1)
+-- What a tab is, to be left (`parts/memory.lua`): the address it is at, the title of the page there and
+-- how large it is shown where that is not its own size; nil for a blank tab, which has had no address. What
+-- a tab made again had (`tab.title`, `tab.zoom`) stands in for what its browser has not said yet, until
+-- the page has loaded.
+function tabs.snapshot(tab)
+	if not tab.opened then
+		return nil
 	end
-	return title
+	local state = tab.state
+	local title = state ~= nil and state.title or ""
+	if title == "" then
+		title = tab.title or ""
+	end
+	local zoom = tab.zoom or (state ~= nil and state.zoom) or nil
+	if zoom ~= nil and math.abs(zoom - 1) <= 0.001 then
+		zoom = nil
+	end
+	return { url = tabs.url_of(tab), title = title, zoom = zoom }
 end
 
-function tabs.saved()
-	local list = {}
-	for _, tab in S.tabs do
-		local entry = { key = tab.key }
-		local url = tab.opened and tabs.url_of(tab) or nil
-		if url ~= nil and #url <= URL_BYTES then
-			local state = tab.state
-			local title = state ~= nil and state.title or ""
-			if title == "" then
-				title = tab.title or ""
-			end
-			entry.url = url
-			entry.title = cut(title)
-			local zoom = tab.zoom or (state ~= nil and state.zoom) or nil
-			if zoom ~= nil and math.abs(zoom - 1) > 0.001 then
-				entry.zoom = zoom
-			end
-		end
-		list[#list + 1] = entry
-	end
-	return { tabs = list, active = S.active, serial = S.serial }
-end
-
-local function fingerprint(saved)
-	local parts = { tostring(saved.active), tostring(saved.serial) }
-	for _, entry in saved.tabs do
-		parts[#parts + 1] = table.concat({ entry.key, entry.url or "", entry.title or "", tostring(entry.zoom or "") }, "\0")
-	end
-	return table.concat(parts, "\1")
-end
-
--- What the program was last told of the tabs.
-local told = nil
-
--- Tells the program the tabs where they are not what it was last told. Before the page has the tabs the
--- program had (`boot`), it has none to tell: that would take them from the program.
-function tabs.sync()
-	if S.boot == nil or #S.tabs == 0 then
-		return
-	end
-	local saved = tabs.saved()
-	local mark = fingerprint(saved)
-	if mark ~= told then
-		told = mark
-		kit.call("tabs", saved)
-	end
-end
-
--- Makes the tabs the program kept: in their order, each to go to its address (its browser is asked once it
--- is ready, with the zoom it had) and the one in front in front. The history of each browser starts again.
-function tabs.restore(saved)
+-- Makes the tabs that were left: in their order, each to go to its address (its browser is asked once it is
+-- ready, with the zoom it had) and the one named by `active` in front, and names the next tab by `serial`.
+-- `entries` are `{ key =, url =, title =, zoom = }`, checked (`parts/memory.lua`); a tab with no `url` is
+-- blank. The history of each browser starts again.
+function tabs.restore(entries, active, serial)
 	local top = 0
 	S.tabs = {}
-	for _, entry in saved.tabs do
+	for _, entry in entries do
 		local tab = { key = entry.key, url = nil, state = nil, wanted = nil, opened = false }
-		if entry.url ~= nil and entry.url ~= "" then
+		if entry.url ~= nil then
 			tab.url, tab.wanted, tab.opened = entry.url, entry.url, true
 			tab.title, tab.zoom = entry.title, entry.zoom
 		end
@@ -162,9 +116,9 @@ function tabs.restore(saved)
 			top = number
 		end
 	end
-	S.serial = math.max(saved.serial or 0, top)
+	S.serial = math.max(serial, top)
 	S.active = nil
-	local front = tabs.by_key(saved.active) or S.tabs[1]
+	local front = tabs.by_key(active) or S.tabs[1]
 	tabs.select(front.key)
 end
 
@@ -221,7 +175,7 @@ function tabs.close(key)
 	local url = tabs.url_of(tab)
 	if tab.opened and address.is_page(url) then
 		table.insert(S.closed, url)
-		if #S.closed > MOST_CLOSED then
+		if #S.closed > tabs.MOST_CLOSED then
 			table.remove(S.closed, 1)
 		end
 	end
