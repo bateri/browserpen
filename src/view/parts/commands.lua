@@ -54,9 +54,11 @@ local TABLE = {
 	{ id = "back", title = "Back", group = "Page", keys = "mod+left", when = "back" },
 	{ id = "forward", title = "Forward", group = "Page", keys = "mod+right", when = "forward" },
 	{ id = "stop", title = "Stop", group = "Page", shown = "escape", when = "loading" },
-	-- Zoom In is ⌘+ as a browser writes it, and every key that types + or = with ⌘: on a US keyboard ⌘= (and
-	-- ⌘⇧= for +), on a Turkish Q one ⌘⇧4 for + and ⌘⇧0 for =, where neither is a key of its own.
-	{ id = "zoom_in", title = "Zoom In", group = "Page", keys = { "mod++", "mod+shift++", "mod+=", "mod+shift+=" }, when = "page" },
+	-- Zoom In is ⌘+ as a browser writes it, and ⌘=: each is the key that types the sign, whichever way a keyboard
+	-- types it (on a US keyboard ⌘⇧= for + and ⌘= for =, on a Turkish Q one ⌘⇧4 and ⌘⇧0, where neither is a key of
+	-- its own). Keys that name ⇧ with the sign (`mod+shift+=`) are another key on another keyboard, and `mod++`
+	-- and `mod+=` are pressed there as they are on every one.
+	{ id = "zoom_in", title = "Zoom In", group = "Page", keys = { "mod++", "mod+=" }, when = "page" },
 	{ id = "zoom_out", title = "Zoom Out", group = "Page", keys = "mod+-", when = "page" },
 	{ id = "zoom_reset", title = "Actual Size", group = "Page", keys = "mod+0", when = "page" },
 	{ id = "devtools", title = "Developer Tools", group = "Page", shown = "alt+mod+i", when = "page" },

@@ -1394,7 +1394,7 @@ fn zoom_steps_from_the_size_the_browser_says_and_a_size_not_its_own_is_a_chip() 
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn zoom_in_is_command_with_plus_or_equals_whatever_the_keyboard_types_them_with() {
-    for keys in ["cmd++", "cmd+shift++", "cmd+=", "cmd+shift+="] {
+    for keys in ["cmd++", "cmd+=", "cmd+shift+="] {
         let (_stand, _session, mut page) = at_a_page();
         key(&mut page, keys);
         assert!(
@@ -1403,6 +1403,25 @@ fn zoom_in_is_command_with_plus_or_equals_whatever_the_keyboard_types_them_with(
             asked_of(&page, "tab-1")
         );
     }
+}
+
+/// The keys the page binds are keys a person presses as they are written on every keyboard the kit holds a
+/// page to (US and Turkish QWERTY PC; `pencere test` holds a Lua pen's page to the same): not a sign that one
+/// of them types with ⌥ only, not a sign ⌥ changes, not a key bateri keeps, not two keys one press makes.
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_keys_the_page_binds_are_keys_on_every_keyboard() {
+    let (_stand, _session, page) = at_a_page();
+    let found: Vec<String> = page
+        .check_keys()
+        .into_iter()
+        .map(|(problem, source)| format!("  {problem} (bound by {source})"))
+        .collect();
+    assert!(
+        found.is_empty(),
+        "the page binds keys that are not keys on every keyboard:\n{}",
+        found.join("\n")
+    );
 }
 
 #[test]
@@ -2351,7 +2370,8 @@ fn esc_and_enter_and_a_change_of_tab_close_the_suggestions_the_keyboard_let_go_o
     // field it let go of as the keyboard's). Esc ends what was written; Enter, as in the field, goes to it.
     for key in [Key::Escape, Key::Enter] {
         let (_stand, _session, mut page) = with_the_keyboard_let_go_of_the_field();
-        page.page_mut().key(key, Mods::default());
+        page.page_mut()
+            .key(pencere_view::Press::new(key, Mods::default()));
         page.settle().expect("settled");
         assert!(!page.says(":5173"), "{key:?}: {}", said(&page));
         assert_eq!(keyboard(&page), format!("{:?}", Id::named("tab-1")));
@@ -2467,8 +2487,11 @@ return {
         .size(800.0, 600.0)
         .open()
         .expect("opens");
-    page.key(Key::Character('y'), Mods::default())
-        .expect("arms");
+    page.key(pencere_view::Press::new(
+        Key::Character('y'),
+        Mods::default(),
+    ))
+    .expect("arms");
     page.advance(0.5).expect("the timer runs");
     assert_eq!(
         page.browser_asks()
@@ -2477,7 +2500,11 @@ return {
             .collect::<Vec<_>>(),
         [BrowserAsk::Go("https://timer.example/".to_owned())]
     );
-    page.key(Key::Character('x'), Mods::default()).expect("key");
+    page.key(pencere_view::Press::new(
+        Key::Character('x'),
+        Mods::default(),
+    ))
+    .expect("key");
     assert_eq!(page.browser_asks().len(), 2, "{:?}", page.browser_asks());
 }
 
@@ -2522,7 +2549,11 @@ return {
         .size(800.0, 600.0)
         .open()
         .expect("opens");
-    page.key(Key::Character('x'), Mods::default()).expect("key");
+    page.key(pencere_view::Press::new(
+        Key::Character('x'),
+        Mods::default(),
+    ))
+    .expect("key");
     let of = |name: &str| -> Vec<BrowserAsk> {
         page.browser_asks()
             .iter()
