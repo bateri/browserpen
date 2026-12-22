@@ -65,8 +65,8 @@ local TABLE = {
 	-- Both are in the list only: no key is the one that empties what a person is signed in with.
 	{ id = "clear_cache", title = "Clear Cache", group = "Page", when = "ready" },
 	{ id = "clear_site", title = "Clear Site Data", group = "Page", when = "site" },
-	-- Where the host shows no browser, the page's address opens in the person's own.
-	{ id = "open_outside", title = "Open in Your Browser", group = "Page", when = "unsupported" },
+	-- The page in the default browser of the person's computer.
+	{ id = "open_outside", title = "Open in Your Browser", group = "Page", keys = "mod+shift+o", always = true, when = "web" },
 
 	{ id = "find", title = "Find", group = "Find", keys = "mod+f", when = "page" },
 	{ id = "find_next", title = "Find Next", group = "Find", keys = "mod+g", when = "finding" },

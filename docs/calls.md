@@ -7,11 +7,11 @@ program, and the host's browsers, for things).
 
 What the page shows of the web is not here: each tab is a browser of the terminal's
 (`pencere.browser`), which loads and draws the pages, and the page and the host talk about it in the
-kit's own words (`browser` events, `browser = { ... }` asks in a reply). The program never sees a web
-page, an address typed or a click; it knows the machine's ports and the addresses the profile has been
-to. What the page needs to be made again where its view starts again (its tabs and the words written
-in the address field) it leaves with the program's library, which holds it and does not read it (see
-"What the page leaves").
+kit's own words (`browser` events, `pencere.tell_browser`). The program never sees a web page, an
+address typed or a click; it knows the machine's ports and the addresses the profile has been to. What
+the page needs to be made again where its view starts again (its tabs and the words written in the
+address field) it leaves with the program's library, which holds it and does not read it (see "What the
+page leaves").
 
 **Errors.** A call that cannot be done answers with an error: `bad-params` (the params are not what
 the call takes: a member it does not know, a value out of range), `not-found` (no such call),

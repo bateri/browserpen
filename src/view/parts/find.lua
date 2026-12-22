@@ -25,7 +25,7 @@ function act.open_find()
 	if S.find.query.value ~= "" then
 		browse.find(tab, S.find.query.value, S.find.case)
 	end
-	kit.gather(u:focus("find"))
+	u:focus("find")
 end
 
 -- Closes the bar: the search ends in the page and its marks go. The keyboard goes back to the page unless
@@ -39,7 +39,7 @@ function act.close_find(quiet)
 	if tab ~= nil and tab.opened then
 		browse.command(tab, "stop_finding")
 		if not quiet then
-			kit.gather(u:focus(tab.key))
+			u:focus(tab.key)
 		end
 	end
 end

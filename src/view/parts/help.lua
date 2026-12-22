@@ -15,7 +15,7 @@ function help.show_commands()
 	-- be empty, as the page's state is.
 	if S.palette.opened then
 		S.palette.opened = nil
-		kit.gather({ fill = { [u:name(u:part("palette", "input"), "field")] = { text = "" } } })
+		b.fill(u:name(u:part("palette", "input"), "field"), "")
 	end
 	S.palette.query = ""
 	S.palette.field.value = ""

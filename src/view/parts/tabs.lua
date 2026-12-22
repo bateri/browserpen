@@ -38,6 +38,24 @@ function tabs.url_of(tab)
 	return tab.url or ""
 end
 
+-- The page of the web `tab` shows, or the one it could not (a load that failed may leave the browser at
+-- about:blank, and the card says which address it was); nil for a blank tab and for an address that is not
+-- http or https.
+function tabs.page_url(tab)
+	if not tab.opened then
+		return nil
+	end
+	local url = tabs.url_of(tab)
+	if address.is_page(url) then
+		return url
+	end
+	local failed = tab.state ~= nil and tab.state.error or nil
+	if failed ~= nil and address.is_page(failed.url) then
+		return failed.url
+	end
+	return nil
+end
+
 -- Whether a tab has had an address: a blank one shows the page's beginning.
 function tabs.blank(tab)
 	return not tab.opened
@@ -136,7 +154,7 @@ function tabs.focus()
 		-- do not wait for a press that is not coming).
 		S.typed = false
 		S.cursor = nil
-		kit.gather(u:focus(tab.key))
+		u:focus(tab.key)
 	end
 end
 
@@ -349,7 +367,7 @@ function tabs.action(action)
 						entries[#entries + 1] = { key = id, title = command.title, keys = commands.keys(id), enabled = enabled_for(id, tab, index) }
 					end
 				end
-				kit.gather(u:menu("tab-menu", entries, { at = action.at }))
+				u:menu("tab-menu", entries, { at = action.at })
 			end
 		end
 		return true

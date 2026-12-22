@@ -1,6 +1,7 @@
--- The bar under the tabs: Back, Forward and Reload, the address field, the zoom when it is not 100%, and
--- the line that shows a page loading. Every place on it keeps its own width whatever the page is doing:
--- a button the page cannot go to is faint, not gone, and Reload does not turn into Stop (Esc stops).
+-- The bar under the tabs: Back, Forward and Reload, the address field, the zoom when it is not 100%, the
+-- button that opens the page in the person's own browser, and the line that shows a page loading. Every
+-- place on it keeps its own width whatever the page is doing: a button the page cannot go to is faint, not
+-- gone, and Reload does not turn into Stop (Esc stops).
 
 local kit = require("../lib/kit")
 local address = require("../lib/address")
@@ -54,7 +55,7 @@ function act.focus_address()
 	S.select_address = true
 	S.typed = false
 	S.cursor = nil
-	kit.gather(u:focus("address"))
+	u:focus("address")
 end
 
 -- The person is done with the address field: what it holds is the tab's address again, and the keyboard
@@ -65,7 +66,7 @@ function act.leave_address()
 	local tab = tabs.active()
 	S.address.value = tab and address.display(tabs.url_of(tab)) or ""
 	if tab ~= nil and tab.opened then
-		kit.gather(u:focus(tab.key))
+		u:focus(tab.key)
 	end
 end
 
@@ -86,7 +87,7 @@ function act.go_to(tab, url)
 	S.cursor = nil
 	S.address.value = address.display(url)
 	browse.go(tab, url)
-	kit.gather(u:focus(tab.key))
+	u:focus(tab.key)
 end
 
 -- The zoom chip: how large the page is shown, where it is not its own size.
@@ -129,11 +130,13 @@ function bar.view()
 		trail = trail,
 	})
 	S.select_address = false
-	return b.div():id("toolbar"):row():items_center():gap(4):px(SIZE.pad):py(4):bg(t.surface)
+	-- (On the right the strip's own room, so that the last button stands under New Tab.)
+	return b.div():id("toolbar"):row():items_center():gap(4):pl(SIZE.pad):pr(4):py(4):bg(t.surface)
 		:child(button("back", "arrow-left", "Back", "back", ready and state.back))
 		:child(button("forward", "arrow-right", "Forward", "forward", ready and state.forward))
 		:child(button("reload", "refresh", "Reload", "reload", ready))
 		:child(b.div():id("address-box"):grow(1):min_w(0):child(field))
+		:child(button("outside", "external-link", commands.get("open_outside").title, "open_outside", tab ~= nil and tabs.page_url(tab) ~= nil))
 end
 
 -- The line under the bar while the page loads: two points over the top of the room, taking no room of its
@@ -156,6 +159,8 @@ function bar.action(action)
 		act.run("forward")
 	elseif from == "reload" and kind == "press" then
 		act.run("reload")
+	elseif from == "outside" and kind == "press" then
+		act.run("open_outside")
 	elseif from == "address" then
 		if kind == "change" then
 			S.typed = true

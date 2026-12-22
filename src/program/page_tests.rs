@@ -16,8 +16,8 @@ use std::time::Duration;
 use pencere::{Take, ViewControl};
 use pencere_drive::headless::{Calls, Error, Focus, Headless, InProcess, Peer};
 use pencere_view::{
-    BrowserAsk, BrowserError, BrowserFound, BrowserState, Carry, Id, Key, KeyConvention, MenuEntry,
-    Mods, Point,
+    Accessible, BrowserAsk, BrowserError, BrowserFound, BrowserState, Carry, Id, Key,
+    KeyConvention, MenuEntry, Mods, OpenTarget, Point,
 };
 use serde_json::json;
 
@@ -1207,6 +1207,17 @@ fn escape(page: &mut Page) {
     key(page, "escape");
 }
 
+/// A palette or a dialog that was answered goes out before it is gone (0.24 s of the kit's).
+fn gone(page: &mut Page) {
+    page.advance(0.3).expect("the card has gone");
+}
+
+/// A dialog takes no key in its first moments (0.4 s of the kit's), so that a key meant for what was there
+/// before does not answer it.
+fn answerable(page: &mut Page) {
+    page.advance(0.4).expect("the dialog takes keys");
+}
+
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
 fn escape_stops_a_load_and_takes_the_find_bar_and_the_lists_away_and_leaves_the_address() {
@@ -1245,6 +1256,7 @@ fn escape_stops_a_load_and_takes_the_find_bar_and_the_lists_away_and_leaves_the_
     page.advance(0.3).expect("drawn");
     assert!(page.says("Reload"), "{}", said(&page));
     page.press("escape").expect("escape");
+    gone(&mut page);
     assert!(
         !page.says("Show All Commands") && !page.says("Reload Without Cache"),
         "{}",
@@ -1596,6 +1608,7 @@ fn the_cache_is_cleared_at_once_and_a_sites_data_only_after_the_person_confirms_
         said(&page)
     );
     page.press("escape").expect("escape");
+    gone(&mut page);
     assert!(!shown(&page).contains("Clear Cache"), "{}", said(&page));
     // The cache is asked of the browser at once; nothing of a site's data yet.
     from_the_palette(&mut page, "Clear Cache");
@@ -1622,12 +1635,14 @@ fn the_cache_is_cleared_at_once_and_a_sites_data_only_after_the_person_confirms_
     );
     assert!(!asked_of(&page, "tab-1").contains(&BrowserAsk::ClearSiteData));
     // Enter is "Cancel": a key held down is never what signs a person out. Escape gives it up too.
+    answerable(&mut page);
     page.press("enter").expect("enter");
-    page.advance(0.2).expect("settled");
+    gone(&mut page);
     assert!(!page.says("Clear shop.test's data?"), "{}", said(&page));
     from_the_palette(&mut page, "Clear Site Data");
+    answerable(&mut page);
     page.press("escape").expect("escape");
-    page.advance(0.2).expect("settled");
+    gone(&mut page);
     assert!(!page.says("Clear shop.test's data?"), "{}", said(&page));
     assert!(
         !asked_of(&page, "tab-1").contains(&BrowserAsk::ClearSiteData),
@@ -1655,7 +1670,7 @@ fn the_cache_is_cleared_at_once_and_a_sites_data_only_after_the_person_confirms_
     // Only its own button asks.
     from_the_palette(&mut page, "Clear Site Data");
     page.click("clear_site/action/clear").expect("clear");
-    page.advance(0.2).expect("settled");
+    gone(&mut page);
     assert!(
         asked_of(&page, "tab-1").contains(&BrowserAsk::ClearSiteData),
         "{:?}",
@@ -1862,26 +1877,166 @@ fn where_the_host_shows_no_browser_an_address_opens_in_the_persons_own() {
     let session = session_over(stand, History::memory(), None);
     let mut page = open_with(&session, WIDE, None, false).expect("opens");
     write_address(&mut page, "3000");
-    assert_eq!(
-        page.links(),
-        ["http://localhost:3000".to_owned()].as_slice(),
-        "{:?}",
-        page.links()
-    );
+    let own = |by_person| ("http://localhost:3000".to_owned(), true, by_person);
+    // The browser of the tab says there is none after the address was sent: that answer is not the person's.
+    assert_eq!(opened(&page), [own(false)]);
     assert!(page.says("Open in Your Browser"), "{}", said(&page));
     page.click("card-outside").expect("the card's button");
-    assert_eq!(page.links().len(), 2, "{:?}", page.links());
+    assert_eq!(opened(&page), [own(false), own(true)]);
     // The button is a command of the table: the palette has it, and does the same.
     key(&mut page, "f1");
     page.advance(0.3).expect("drawn");
     page.type_text("open in").expect("typed");
     page.advance(0.2).expect("settled");
     page.press("enter").expect("run");
-    assert_eq!(page.links().len(), 3, "{:?}", page.links());
+    assert_eq!(opened(&page), [own(false), own(true), own(true)]);
     page.advance(0.3).expect("settled");
     // Reload does the same, and says nothing of a browser that is not there.
     page.press("cmd+r").expect("reload");
-    assert_eq!(page.links().len(), 4, "{:?}", page.links());
+    assert_eq!(opened(&page), [own(false), own(true), own(true), own(true)]);
+}
+
+/// What the page asked to open, in order: the address, whether in the person's own browser, and whether in
+/// answer to something the person did (the host opens that at once and asks about the rest).
+fn opened(page: &Page) -> Vec<(String, bool, bool)> {
+    page.opened()
+        .iter()
+        .map(|(open, by_person)| match &open.target {
+            OpenTarget::Url(url) => (url.clone(), open.outside, *by_person),
+            other => panic!("not an address: {other:?}"),
+        })
+        .collect()
+}
+
+/// The button of the bar that opens the page in the person's own browser, as a screen reader is told it.
+fn outside_button(page: &Page) -> Accessible {
+    page.laid()
+        .expect("laid out")
+        .accessible()
+        .into_iter()
+        .find(|element| element.id == Some(Id::named("outside")))
+        .expect("the button is in the bar")
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_key_the_button_and_the_palette_open_the_page_in_the_persons_own_browser() {
+    let own = || ("http://localhost:3000/".to_owned(), true, true);
+    // The key is the page's while the browser has the keyboard: the web page never sees it.
+    let (_stand, _session, mut page) = at_a_page();
+    assert_eq!(keyboard(&page), format!("{:?}", Id::named("tab-1")));
+    page.press("cmd+shift+o").expect("the key");
+    assert_eq!(opened(&page), [own()]);
+    assert!(page.browser_keys().is_empty(), "{:?}", page.browser_keys());
+    // The button has the command's name and its key.
+    let button = outside_button(&page);
+    assert_eq!(button.words, "Open in Your Browser");
+    assert_eq!(button.detail.keys.as_deref(), Some("⇧⌘O"));
+    assert!(!button.state.disabled);
+    page.click("outside").expect("the button");
+    assert_eq!(opened(&page), [own(), own()]);
+    from_the_palette(&mut page, "open in your");
+    assert_eq!(opened(&page), [own(), own(), own()]);
+    // The page stays where it is: no tab of its own came of it, and its browser went nowhere.
+    assert_eq!(page.browsers().len(), 1);
+    assert_eq!(
+        asked_of(&page, "tab-1")
+            .iter()
+            .filter(|ask| matches!(ask, BrowserAsk::Go(_)))
+            .count(),
+        1,
+        "{:?}",
+        asked_of(&page, "tab-1")
+    );
+}
+
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_blank_tab_and_an_address_that_is_not_the_webs_open_nothing_in_the_persons_own_browser() {
+    let nothing = |page: &mut Page, what: &str| {
+        assert!(outside_button(page).state.disabled, "{what}");
+        page.press("cmd+shift+o").expect("the key");
+        page.click("outside").expect("the button");
+        key(page, "f1");
+        page.advance(0.3).expect("drawn");
+        page.type_text("open").expect("typed");
+        page.advance(0.2).expect("settled");
+        assert!(
+            shown(page).contains("Open Address") && !shown(page).contains("in Your Browser"),
+            "{what}: {}",
+            said(page)
+        );
+        page.press("escape").expect("closed");
+        page.advance(0.2).expect("settled");
+        assert_eq!(opened(page), [], "{what}");
+    };
+    let (_stand, _session, mut page) = open(WIDE);
+    nothing(&mut page, "a blank tab");
+    let (_stand, _session, mut page) = at_a_page();
+    for url in ["about:blank", "data:text/html,hello"] {
+        tell(&mut page, "tab-1", |state| state.url = url.to_owned());
+        page.advance(0.1).expect("settled");
+        nothing(&mut page, url);
+    }
+}
+
+/// A load that failed may leave the browser at about:blank: what the person sees is the card of the address
+/// that failed, and that is what their own browser is to open (its certificate may be one it trusts).
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn a_page_that_did_not_load_opens_in_the_persons_own_browser_by_the_address_that_failed() {
+    let (_stand, _session, mut page) = at_a_page();
+    tell(&mut page, "tab-1", |state| {
+        state.url = "about:blank".to_owned();
+        state.error = Some(BrowserError {
+            url: "https://localhost:8443/".to_owned(),
+            code: -202,
+            message: "The certificate is not valid".to_owned(),
+            certificate: Some("self-signed".to_owned()),
+        });
+    });
+    page.advance(0.1).expect("settled");
+    page.click("outside").expect("the button");
+    assert_eq!(
+        opened(&page),
+        [("https://localhost:8443/".to_owned(), true, true)]
+    );
+}
+
+/// In a pane of any width the bar keeps its buttons, one after the other and whole, and the address field has
+/// what is left.
+#[test]
+#[ignore = "opens the kit's interpreter: make test-page"]
+fn the_bar_keeps_its_buttons_whole_and_the_field_the_rest_in_a_narrow_pane() {
+    for width in [1100.0, 480.0, 320.0, 240.0] {
+        let (_stand, _session, mut page) = open((width, 480.0));
+        write_address(&mut page, "3000");
+        ready(&mut page, "tab-1", "", "");
+        // The zoom stands in the field, which gives it the room.
+        tell(&mut page, "tab-1", |state| {
+            state.url = "http://localhost:3000/a/long/path?with=a&query=string".to_owned();
+            state.zoom = 1.25;
+        });
+        page.advance(0.3).expect("settled");
+        let bar: Vec<_> = ["back", "forward", "reload", "address-box", "outside"]
+            .iter()
+            .map(|name| page.bounds(name).expect("in the bar"))
+            .collect();
+        for pair in bar.windows(2) {
+            assert!(
+                pair[0].x + pair[0].w <= pair[1].x,
+                "{width}: {bar:?} one over another"
+            );
+        }
+        let (reload, field, outside) = (bar[2], bar[3], bar[4]);
+        assert_eq!((outside.w, outside.h), (reload.w, reload.h), "{width}");
+        let plus = page.bounds("new-tab").expect("in the strip");
+        assert_eq!(outside.x, plus.x, "{width}: not under New Tab");
+        assert!(outside.x + outside.w <= width, "{width}: {outside:?}");
+        assert!(field.w >= 100.0, "{width}: {field:?}");
+        page.click("outside").expect("the button");
+        assert_eq!(opened(&page).len(), 1, "{width}");
+    }
 }
 
 #[test]
@@ -1971,15 +2126,22 @@ fn the_list_of_commands_and_the_sheet_of_shortcuts_are_made_of_the_one_table() {
 
 /// The places of the bars: where each is, as the page says it.
 fn places(page: &Page) -> Vec<(String, [f32; 4])> {
-    ["back", "forward", "reload", "address-box", "new-tab"]
-        .iter()
-        .map(|name| {
-            let at = page
-                .bounds(name)
-                .unwrap_or_else(|| panic!("{name} is not on the page"));
-            ((*name).to_owned(), [at.x, at.y, at.w, at.h])
-        })
-        .collect()
+    [
+        "back",
+        "forward",
+        "reload",
+        "address-box",
+        "outside",
+        "new-tab",
+    ]
+    .iter()
+    .map(|name| {
+        let at = page
+            .bounds(name)
+            .unwrap_or_else(|| panic!("{name} is not on the page"));
+        ((*name).to_owned(), [at.x, at.y, at.w, at.h])
+    })
+    .collect()
 }
 
 #[test]
@@ -2460,11 +2622,11 @@ fn no_key_of_the_command_table_is_a_shift_with_a_mark_or_a_digit() {
     }
 }
 
-/// What a page asks of its browsers in the reply to a timer reaches the host as it does in the reply to a
-/// key (pencere `b452c9d`): the page goes to a server it found listening (`browse.lua`, `watch`) by it.
+/// What a page asks of its browsers in a timer reaches the host as it does in the answer to a key: the page
+/// goes to a server it found listening (`browse.lua`, `watch`) by it.
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
-fn a_browsers_ask_in_the_reply_to_a_timer_reaches_the_host_as_one_to_a_key_does() {
+fn a_browsers_ask_in_a_timer_reaches_the_host_as_one_in_the_answer_to_a_key_does() {
     use pencere_view::{Key, Mods};
     let source = r#"
 return {
@@ -2474,11 +2636,11 @@ return {
 	handle = function(event)
 		if event.type == "key" and event.key == "y" then
 			pencere.time.after(0.1, function()
-				return { browser = { web = { go = "https://timer.example/" } } }
+				pencere.tell_browser("web", { go = "https://timer.example/" })
 			end)
 			return true
 		elseif event.type == "key" then
-			return { browser = { web = { go = "https://key.example/" } } }
+			pencere.tell_browser("web", { go = "https://key.example/" })
 		end
 	end,
 }
@@ -2508,12 +2670,11 @@ return {
     assert_eq!(page.browser_asks().len(), 2, "{:?}", page.browser_asks());
 }
 
-/// Two asks of a browser put into one reply (`kit.gather`) go once each and in the order they were
-/// decided, and so do the asks of two browsers: the kit's `merge` keeps them all, and the page puts none
-/// together by hand on top of it.
+/// Asks of a browser made in one answer go once each and in the order they were decided, wherever in the
+/// page each was asked, and so do the asks of two browsers.
 #[test]
 #[ignore = "opens the kit's interpreter: make test-page"]
-fn asks_gathered_into_one_reply_go_once_each_and_in_order() {
+fn asks_of_one_answer_go_once_each_and_in_order() {
     use pencere_drive::headless::Files;
     use pencere_view::{Key, Mods};
     let dir = tempfile::tempdir().expect("a directory");
@@ -2534,11 +2695,11 @@ return {
 	end,
 	handle = function(event)
 		if event.type == "key" then
-			kit.gather({ redraw = true, browser = { web = { { go = "https://a.test/" } } } })
-			kit.gather({ redraw = true, browser = { web = { { command = "reload", cache = true } } } })
-			kit.gather({ redraw = true, browser = { other = { { zoom = 1.5 } } } })
-			kit.gather({ redraw = true, browser = { web = { zoom = 2 } } })
-			return kit.take(true)
+			b.tell_browser("web", { go = "https://a.test/" })
+			b.tell_browser("web", { { command = "reload", cache = true } })
+			b.tell_browser("other", { { zoom = 1.5 } })
+			b.tell_browser("web", { zoom = 2 })
+			return kit.ended(true)
 		end
 	end,
 }

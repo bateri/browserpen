@@ -48,12 +48,13 @@ commands.when = {
 		local _, index = tabs.by_key(S.active)
 		return index ~= nil and index < #S.tabs
 	end,
-	unsupported = function()
-		local tab = tabs.active()
-		return tab ~= nil and tab.opened and browse.unsupported(tab)
-	end,
 	page = function()
 		return (active_state())
+	end,
+	-- The tab is at a page of the web (or at the one that did not load), which another browser can open.
+	web = function()
+		local tab = tabs.active()
+		return tab ~= nil and tabs.page_url(tab) ~= nil
 	end,
 	-- The browser is there to be asked (not starting, crashed or none), which a command to clear what it keeps is
 	-- not given to otherwise.
@@ -91,7 +92,7 @@ local cmds = lib.commands(commands.for_library())
 -- Copies the address of `tab` to the pasteboard.
 function act.copy_address(tab)
 	if tab ~= nil and tab.opened then
-		kit.gather({ copy = tabs.url_of(tab) })
+		b.copy(tabs.url_of(tab))
 	end
 end
 
@@ -134,7 +135,7 @@ local function run(id, target)
 		tabs.shift(S.active, 1)
 	elseif id == "open_outside" then
 		if tab ~= nil then
-			browse.open_outside(tabs.url_of(tab))
+			browse.open_outside(tabs.page_url(tab))
 		end
 	elseif id == "tab_last" then
 		tabs.go_to(nil)
@@ -258,37 +259,21 @@ end
 
 -- --- What the person does ---------------------------------------------------------------------------------------
 
--- What an action of a component comes to.
+-- Does what an action of a component comes to: the part it is of takes it.
 local function on_action(action)
-	local reply = tabs.action(action)
-	if reply == nil then
-		reply = bar.action(action)
+	if tabs.action(action) or bar.action(action) or find.action(action) or help.action(action) or confirm.action(action) then
+		return
 	end
-	if reply == nil then
-		reply = find.action(action)
-	end
-	if reply == nil then
-		reply = help.action(action)
-	end
-	if reply == nil then
-		reply = confirm.action(action)
-	end
-	if reply == nil and action.from == "commands" and action.kind == "command" then
+	if action.from == "commands" and action.kind == "command" then
 		run(action.id)
-		reply = true
-	elseif reply == nil and action.from == "toasts" and action.kind == "close" then
+	elseif action.from == "toasts" and action.kind == "close" then
 		for index, item in S.toasts do
 			if item.key == action.key then
 				table.remove(S.toasts, index)
 				break
 			end
 		end
-		reply = true
 	end
-	if reply == nil then
-		reply = true
-	end
-	return reply
 end
 
 -- What comes from outside (an address a terminal hands browserpen, a link dropped on the page) is a tab of its
@@ -308,7 +293,8 @@ local function arrive(url)
 	tabs.open(url)
 end
 
--- A key no component took: Esc, which stops what the page is doing, from the narrowest to the widest.
+-- A key no component took: Esc, which stops what the page is doing, from the narrowest to the widest. Whether
+-- it stopped something.
 local function key(event)
 	if event.key == "escape" and (event.mods == nil or not (event.mods.command or event.mods.control or event.mods.alt or event.mods.shift)) then
 		if S.overlay ~= nil then
@@ -325,11 +311,11 @@ local function key(event)
 			return true
 		end
 	end
-	return nil
+	return false
 end
 
 -- The pointer is a hand over what answers a press and the arrow elsewhere; a shape the library asks for
--- stays its own.
+-- (`u:handle`, before this) stays its own.
 local POINTER_INPUTS = {
 	move = true,
 	leave = true,
@@ -340,19 +326,14 @@ local POINTER_INPUTS = {
 local pointer_at = nil
 local pressed_on = nil
 
-local function hand(reply, at)
-	local shape = type(reply) == "table" and reply.cursor or nil
-	if (shape ~= nil and shape ~= "arrow") or u.cursor ~= nil or u.capture ~= nil then
-		if shape == nil and u.cursor ~= nil then
-			return b.merge(reply, { cursor = u.cursor })
-		end
-		return reply
+local function hand(at)
+	if at == nil or u.cursor ~= nil or u.capture ~= nil then
+		return
 	end
-	local name = at ~= nil and pencere.layout.hit(at) or nil
+	local name = pencere.layout.hit(at)
 	if name ~= nil and (name == "zoom-reset" or string.match(name, "^row/") or string.match(name, "^card%-")) then
-		return b.merge(reply, { cursor = "pointer" })
+		b.cursor("pointer")
 	end
-	return reply
 end
 
 local function handle(event)
@@ -362,7 +343,7 @@ local function handle(event)
 		if tab ~= nil then
 			browse.told(tab, event)
 		end
-		return kit.take(true)
+		return kit.ended(true)
 	elseif kind == "browser_refused" then
 		if event.reason == "ask" then
 			kit.toast("This terminal does not know that yet.", "warn")
@@ -372,7 +353,7 @@ local function handle(event)
 		else
 			kit.toast("That is not an address a browser can open.", "warn")
 		end
-		return kit.take(true)
+		return kit.ended(true)
 	elseif kind == "link_dropped" then
 		-- An address dropped on the page, from another application or another pane: a tab of its own, in front.
 		-- One that is dropped before the boot has answered waits for it: the first tabs are made by it, and
@@ -383,18 +364,19 @@ local function handle(event)
 		else
 			arrive(event.url)
 		end
-		return kit.take(true)
+		return kit.ended(true)
 	elseif kind == "browser_window" then
 		-- A link that opens a window: a tab of its own, behind this one where the person asked for that.
 		tabs.open(event.url, { after = event.browser, background = event.background })
 		if event.background then
 			kit.toast("Opened behind this tab", "info", 2)
 		end
-		return kit.take(true)
+		return kit.ended(true)
 	end
-	local reply, actions, taken = u:handle(event)
+	local frame, actions, taken = u:handle(event)
 	for _, action in actions do
-		reply = b.merge(reply, on_action(action))
+		on_action(action)
+		frame = true
 	end
 	if kind == "leave" then
 		pointer_at = nil
@@ -403,20 +385,20 @@ local function handle(event)
 	end
 	if not taken then
 		if kind == "key" then
-			reply = b.merge(reply, key(event))
+			frame = key(event) or frame
 		elseif kind == "press" and (event.button or "left") == "left" then
 			pressed_on = pencere.layout.hit({ x = event.x, y = event.y })
 			-- A row of suggestions is chosen as the press goes down, as a menu's line is.
 			if suggest.pressed(pressed_on) then
 				pressed_on = nil
-				reply = b.merge(reply, true)
+				frame = true
 			end
 		elseif kind == "release" and (event.button or "left") == "left" then
 			-- A click is a press and a release on the same element: the page's own parts (a row, a
 			-- card's button, the zoom) are asked by their names; the library's components say theirs.
 			local name = pencere.layout.hit({ x = event.x, y = event.y })
 			if name ~= nil and name == pressed_on and (bar.pressed(name) or room.pressed(name)) then
-				reply = b.merge(reply, true)
+				frame = true
 			end
 			pressed_on = nil
 		end
@@ -427,13 +409,13 @@ local function handle(event)
 		local hit = pencere.layout.hit({ x = event.x, y = event.y })
 		if hit == nil or not (string.match(hit, "^row/") or string.match(hit, "^address")) then
 			address_is_the_tab_again()
-			reply = b.merge(reply, true)
+			frame = true
 		end
 	end
 	if POINTER_INPUTS[kind] then
-		reply = hand(reply, pointer_at)
+		hand(pointer_at)
 	end
-	return kit.take(reply)
+	return kit.ended(frame)
 end
 
 -- --- Starting ----------------------------------------------------------------------------------------------------------
@@ -501,10 +483,10 @@ kit.at_end(memory.leave)
 -- answers is written over by them or writes over them.
 local function start()
 	local told, left, answered = nil, nil, false
-	-- (Each answer asks: the one that comes second finds both here.)
+	-- (Each answer calls it: the one that comes second finds both here.)
 	local function begin()
 		if told == nil or not answered or S.boot ~= nil then
-			return nil
+			return
 		end
 		local boot = told
 		S.boot = boot
@@ -526,7 +508,6 @@ local function start()
 		-- Only now: an address that came before the boot waits at the program for this subscription, and the
 		-- first tab (the command line's) is already there to be followed by it.
 		kit.subscribe("pencere.take", {}, on_take)
-		return true
 	end
 
 	kit.call("boot", {}, function(boot, err)
@@ -536,11 +517,13 @@ local function start()
 			return true
 		end
 		told = boot
-		return begin() or true
+		begin()
+		return true
 	end)
 	kept.read(function(was)
 		left, answered = was, true
-		return kit.take(begin() or true)
+		begin()
+		return kit.ended(true)
 	end)
 end
 

@@ -4,8 +4,14 @@
 
 ### Added
 
+- **Open the page in your own browser.** `⌘⇧O`, the button at the right of the address bar or Open in Your
+  Browser in the command list (`F1`) opens it in your computer's default browser.
 - **Closed tabs and a half-typed address survive a terminal restart.** After an update, Reopen Closed Tab
   still brings back the tabs you closed, and the address you were typing is still in the bar.
+
+### Changed
+
+- **Needs a bateri that opens `lua` 0.2 pages.**
 
 ## [0.1.0] - 2026-11-23
 

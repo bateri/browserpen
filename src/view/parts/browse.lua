@@ -1,6 +1,6 @@
 -- What is asked of a tab's browser, and what its browser tells back. The browser is the host's: the
--- page asks it to go, go back, reload, find and zoom in a reply, and is told all of what it is and
--- does each time any of it changes (`browser` events). An address is asked once the browser says it
+-- page asks it to go, go back, reload, find and zoom (`pencere.tell_browser`), and is told all of what it
+-- is and does each time any of it changes (`browser` events). An address is asked once the browser says it
 -- is ready, and a host that shows no browser has the address open in the person's own.
 
 local kit = require("../lib/kit")
@@ -22,7 +22,8 @@ local MOST_RECENT = 200
 
 -- An ask of the browser of `tab`, after the ones asked before it.
 local function ask(tab, request)
-	kit.gather({ redraw = true, browser = { [tab.key] = { request } } })
+	b.tell_browser(tab.key, request)
+	b.redraw()
 end
 
 -- The step after `zoom` (`direction` 1) or before it (-1), and the last one there is at the end.
@@ -43,10 +44,11 @@ function browse.unsupported(tab)
 	return tab.state ~= nil and tab.state.status == "unsupported"
 end
 
--- Opens `url` in the person's own browser, where the host shows none.
+-- Opens `url` in the person's own browser: the default one of their computer, and not what they chose for
+-- links in the terminal, which is browserpen itself as a rule. Nothing where `url` is no page of the web.
 function browse.open_outside(url)
 	if address.is_page(url) then
-		kit.gather({ link = url })
+		b.open(url, { outside = true })
 	end
 end
 

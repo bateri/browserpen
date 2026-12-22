@@ -114,14 +114,13 @@ end
 -- (`S.boot`): that would take them from the program.
 function memory.leave()
 	if S.boot == nil or #S.tabs == 0 then
-		return nil
+		return
 	end
 	local value = package()
 	-- (The words are being written where they are others than they were; ones that are gone are not.)
 	local writing = value.address ~= nil and value.address ~= M.drafted
 	M.drafted = value.address
 	kept.keep(value, writing and QUIET or nil)
-	return nil
 end
 
 -- --- What is put back -----------------------------------------------------------------------------
@@ -211,7 +210,7 @@ function memory.restore(was)
 		S.typed = true
 		S.cursor = nil
 		S.select_address = false
-		kit.gather(u:focus("address"))
+		u:focus("address")
 		M.drafted = written
 	end
 	return true

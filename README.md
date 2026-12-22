@@ -48,6 +48,8 @@ long as the terminal's browser runs, and for nothing else.
 A link you open from a terminal's pane (⌘-click in bateri) opens in browserpen on that machine: a new tab
 of the browserpen already open beside it, or a browserpen of its own. An address dropped on the page opens
 in a new tab, and a tab dragged out of the view hands its address to the application it is dropped on.
+The button at the right of the address bar (`⌘⇧O`) opens the page in your computer's default browser. Over
+`ssh`, a server's `localhost:3000` is not found there: that browser loads from your own computer.
 
 ### Keys
 
@@ -63,14 +65,16 @@ Every key is on the screen: `F1` lists the commands, `⌘?` the keys.
 | `⌘←` `⌘→` `Esc` | back, forward, stop |
 | `⌘F` `⌘G` `⌘⇧G` | find in page, next, previous |
 | `⌘+` (or `⌘=`) `⌘-` `⌘0` | zoom in, zoom out, actual size |
+| `⌘⇧O` | open the page in your own browser |
 | `⌥⌘I` | developer tools (the terminal's) |
 | `⌃Q` | quit |
 
 On a keyboard that is not a Mac's, Ctrl is what ⌘ is on a Mac. A web page that has a use for `⌘←`,
-`⌘F`, `Esc` or the zoom keys has it; the tab keys, `⌘L`, `⌘R` and `⌃Q` are always browserpen's. Duplicate Tab, Close Other Tabs, Close Tabs to
-the Right (also in a tab's menu), Open in Your Browser, Clear Cache and Clear Site Data are in the command list,
-`F1`: Clear Cache empties what the browser keeps to load pages faster and loads the page again; Clear Site Data, after you confirm it,
-deletes the cookies and storage of the site you are at (every port of it) and signs you out of it.
+`⌘F`, `Esc` or the zoom keys has it; the tab keys, `⌘L`, `⌘R`, `⌘⇧O` and `⌃Q` are always browserpen's.
+Duplicate Tab, Close Other Tabs, Close Tabs to the Right (also in a tab's menu), Clear Cache and Clear Site
+Data are in the command list, `F1`: Clear Cache empties what the browser keeps to load pages faster and
+loads the page again; Clear Site Data, after you confirm it, deletes the cookies and storage of the site
+you are at (every port of it) and signs you out of it.
 
 ### For agents and scripts
 

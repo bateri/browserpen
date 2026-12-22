@@ -1,7 +1,6 @@
 -- What every file of the page shares: the kit's builders, the library's context `u` (which remembers
--- the pointer and the keyboard and gives the components), the page's state, the reply that what the
--- page does is gathered into, and the few pieces the page is made of more than once (an icon, a
--- spinner, a toast).
+-- the pointer and the keyboard and gives the components), the page's state, the calls of the program, and
+-- the few pieces the page is made of more than once (an icon, a spinner, a toast).
 
 local keys = require("@pencere/keys")
 local lib = require("@pencere/ui")
@@ -17,8 +16,6 @@ local S = {
 	now = 0,
 	width = 1000,
 	height = 700,
-	-- "wide" or "narrow", by the page's width.
-	layout = "wide",
 	-- What `boot` said, and why there is none.
 	boot = nil,
 	boot_error = nil,
@@ -57,56 +54,37 @@ local S = {
 local SIZE = {
 	-- The room around what the bars hold, points.
 	pad = 8,
-	-- The width below which the page is "narrow": the toolbar keeps its three buttons and the field.
-	narrow = 480,
 	-- The line that shows a page loading, points.
 	line = 2,
 }
 
--- --- What the page does is gathered into one reply ---------------------------------------------
---
--- What an action asks of the host (the keyboard, a browser, a link) is put here as it is decided,
--- wherever in the page that is, and every way into the page (an event, an answer of the program, a
--- timer) hands it out with its own reply.
+-- --- The ways into the page --------------------------------------------------------------------------
 
-local gathered = nil
--- What is told as a way into the page is done, before its reply is made (`at_end`).
+-- What is done as a way into the page (an event, an answer of the program, a message of a topic) ends
+-- (`at_end`).
 local ending = nil
 
--- Puts `reply` with what was gathered. The kit's `merge` keeps the asks of both replies' `browser`
--- (each of every tab, in the order they were decided), so two asks of a browser go once each.
-local function gather(reply)
-	gathered = b.merge(gathered, reply)
-end
-
--- The reply of a way into the page: `reply` with what was gathered.
-local function take(reply)
+-- Ends a way into the page: `frame` (whether a frame is worth drawing) is what it returns.
+local function ended(frame)
 	if ending ~= nil then
-		reply = b.merge(reply, ending())
+		ending()
 	end
-	local out = gathered
-	gathered = nil
-	return b.merge(out, reply)
+	return frame
 end
 
--- Asks the program to do `method`; `done(result, err)` is called with its answer, and what it
--- gathered goes out with that answer's reply. `err` is { code =, message = }.
+-- Asks the program to do `method`; `done(result, err)` is called with its answer, and a frame is drawn
+-- unless it returns false. `err` is { code =, message = }.
 local function call(method, params, done)
 	return b.call(method, params, function(result, err)
-		local reply = nil
-		if done then
-			reply = done(result, err)
-		end
-		return take(reply == nil and true or reply)
+		return ended(done == nil or done(result, err) ~= false)
 	end)
 end
 
--- Hears a topic of the program: `on_value(value)` runs for each value it pushes, and what it gathered goes
--- out with the reply it returns (as for `call`).
+-- Hears a topic of the program: `on_value(value)` runs for each value it pushes, and a frame is drawn
+-- unless it returns false.
 local function subscribe(topic, params, on_value)
 	return b.subscribe(topic, params, function(value)
-		local reply = on_value(value)
-		return take(reply == nil and true or reply)
+		return ended(on_value(value) ~= false)
 	end)
 end
 
@@ -151,10 +129,9 @@ return {
 	S = S,
 	SIZE = SIZE,
 	act = act,
-	gather = gather,
-	take = take,
-	-- `fn` is told as every way into the page is done (an event, an answer, a message of a topic), before
-	-- its reply is made, and may add to it: what the page leaves with its program.
+	ended = ended,
+	-- `fn` is called as every way into the page ends (an event, an answer, a message of a topic): what the
+	-- page leaves with its program.
 	at_end = function(fn)
 		ending = fn
 	end,

@@ -87,7 +87,7 @@ local function card(tab)
 		-- The host's placeholder says it shows no browser, in the middle of the room: the card's button
 		-- stands under it.
 		local view = frame(true):pt(72)
-		return view:child(action_button("card-outside", commands.get("open_outside").title))
+		return view:child(action_button("card-outside", commands.get("open_outside").title, commands.keys("open_outside")))
 	end
 	-- A status the page does not know is a browser that is not ready.
 	return frame(false):child(sentence(state.message or "The browser is not ready."))
